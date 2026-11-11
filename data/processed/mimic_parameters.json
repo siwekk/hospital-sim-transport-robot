@@ -1,0 +1,86 @@
+{
+  "acuity_probabilities": {
+    "1": 0.0883054892601432,
+    "2": 0.46539379474940334,
+    "3": 0.431980906921241,
+    "4": 0.011933174224343675,
+    "5": 0.002386634844868735
+  },
+  "arrival_hour_weights": [
+    0.012195121951219513,
+    0.016260162601626018,
+    0.016260162601626018,
+    0.012195121951219513,
+    0.02032520325203252,
+    0.024390243902439025,
+    0.024390243902439025,
+    0.012195121951219513,
+    0.024390243902439025,
+    0.032520325203252036,
+    0.028455284552845527,
+    0.06504065040650407,
+    0.06504065040650407,
+    0.044715447154471545,
+    0.06504065040650407,
+    0.056910569105691054,
+    0.07723577235772358,
+    0.06097560975609756,
+    0.08536585365853659,
+    0.06097560975609756,
+    0.06504065040650407,
+    0.06504065040650407,
+    0.036585365853658534,
+    0.028455284552845527
+  ],
+  "arrival_transport_probabilities": {
+    "AMBULANCE": 0.5990990990990991,
+    "OTHER": 0.0045045045045045045,
+    "UNKNOWN": 0.05855855855855856,
+    "WALK IN": 0.33783783783783783
+  },
+  "destination_weights": {
+    "emergency": 0.31840193704600483,
+    "icu": 0.20944309927360774,
+    "medical_ward": 0.23002421307506055,
+    "operating_suite": 0.0012106537530266344,
+    "surgical_ward": 0.24092009685230023
+  },
+  "ed_los_hours": {
+    "mean": 8.096337587587588,
+    "median": 5.841666666666667,
+    "p90": 15.720000000000006
+  },
+  "events_per_stay": {
+    "ed_medication_dispensing": 4.873873873873874,
+    "hospital_laboratory": 391.73454545454547,
+    "hospital_prescriptions": 65.77090909090909
+  },
+  "record_counts": {
+    "admissions": 275,
+    "ed_stays": 222,
+    "laboratory_events": 107727,
+    "prescriptions": 18087,
+    "pyxis_events": 1082,
+    "transfers": 1190
+  },
+  "source": {
+    "file_sha256": {
+      "data/raw/mimic_iv_demo/hosp/admissions.csv.gz": "910b9f160ffdf1e08ea673585393f347c773ccc87d66875c627584a903ae8493",
+      "data/raw/mimic_iv_demo/hosp/labevents.csv.gz": "d51a4cf1ea63245abe7d544b0d50a928e9ee2ec5eb9a5ce85500aed0bd6c6dfc",
+      "data/raw/mimic_iv_demo/hosp/prescriptions.csv.gz": "33c392ba5b9299b08eca0a61911ba106f0aebdba26ed31b856bb9ffd49fe3654",
+      "data/raw/mimic_iv_demo/hosp/transfers.csv.gz": "41151539886d12d57159b65ffe4d7df5a7ef8ceb7cd113ea9a56fbfbfd78a87c",
+      "data/raw/mimic_iv_ed_demo/ed/edstays.csv.gz": "fc185cb111a70e9dfd8457c6e1da4f9366dee729e072282995dcd7045a5a3c52",
+      "data/raw/mimic_iv_ed_demo/ed/pyxis.csv.gz": "9019853bc68c0467ee26d3dcedf4d3dcbaa7a01ffb2f819adb99b2072fa84ec0",
+      "data/raw/mimic_iv_ed_demo/ed/triage.csv.gz": "086dadcb49adc5f24bdda0e342ec9cf0fbcb2e9595516c5c101d408434e1e09b"
+    },
+    "mimic_iv_demo_version": "2.2",
+    "mimic_iv_ed_demo_version": "2.2"
+  },
+  "synthetic_mapping_notice": "MIMIC clinical events calibrate relative demand. Physical logistics missions are synthetic because MIMIC does not contain delivery task logs.",
+  "task_mix": {
+    "instrument": 0.0005306116079092342,
+    "medication": 0.14957785164723691,
+    "specimen": 0.8406058336064423,
+    "supply": 0.0092857031384116
+  }
+}

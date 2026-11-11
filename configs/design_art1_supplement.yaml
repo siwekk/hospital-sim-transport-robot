@@ -1,0 +1,25 @@
+# Artykul 1 (SIMPAT) - bloki uzupelniajace, dodane 11.11.2026 PO obejrzeniu wynikow E2-E10.
+# W artykule oznaczyc jako analizy dodane po zamrozeniu projektu (eksploracyjne).
+# Zamrozony projekt design_art1.yaml pozostaje bez zmian (ten sam SHA-256).
+extends: design_art1.yaml
+
+blocks:
+  # Granica idealnego zastepstwa: zamiast robotow dodatkowi transporterzy na kazdej zmianie.
+  S1_substitute:
+    staffing: [moderate, lean]
+    extra_transporters: [1, 2, 4]
+    seeds: main
+  # Zalozenie o miejscu oczekiwania wolnego transportera.
+  S2_idle_positioning:
+    cells: [[moderate, 4], [moderate, 2], [lean, 4]]
+    idle_positioning: [stay, base]
+    policies: [H, RI]
+    seeds: sensitivity
+  # Powtorzenie E3 z pomiarem SCV przybyc w obrebie godziny (C10); reszta pol jak w E3.
+  S3_elevator_scv:
+    elevator_bank_capacity: [2, 3, 4, 6, 8]
+    elevator_cycle_minutes: [1.2, 2.2, 4.0]
+    policies: [H, ARAD, RI]
+    staffing: [moderate]
+    extra: {staffing: lean, elevator_cycle_minutes: [2.2]}
+    seeds: sensitivity

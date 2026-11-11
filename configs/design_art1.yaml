@@ -1,0 +1,146 @@
+# Artykul 1 (SIMPAT) - projekt eksperymentow. Status: ZAMROZONY po E0/E1 (10.11.2026).
+# SHA-256 tego pliku jest zapisywany w manifestach kazdego bloku.
+# Opis: PROJEKT_EKSPERYMENTOW.md. Klucze odpowiadaja configs/operational_study*.yaml
+# tam, gdzie to mozliwe; pola oznaczone NEW wymagaja zmian w kodzie (C1-C8).
+
+base_config: hospital_freiburg_calibrated.yaml
+robot_operations_config: revision_experiments.yaml
+parameters: data/processed/combined_parameters.json
+
+run_length: {warmup_days: 7, measurement_days: 30, clearance_days: 1}
+
+# Filled after E1 screening / confirmation (shift counts night/day/evening).
+lean_candidates: [0.45, 0.50, 0.55]   # 3 smallest feasible scales in E1 screening (10.11.2026)
+lean_roster: {night: 4, day: 14, evening: 11}   # E1 confirmation, scale 0.45, 232 h (10.11.2026)
+
+baseline:
+  staffing: {name: moderate, night: 8, day: 30, evening: 24}
+  task_mix: balanced            # 40/30/20/10
+  specimen_deadline: 25
+  fleet: 2
+  hospital_operations:
+    explicit_elevator_contention: true
+    elevator_bank_capacity: 4
+    elevator_cycle_minutes: 2.2
+    elevator_travel_per_floor_minutes: 0.25
+    passenger_elevator_arrivals_per_hour: 0.0
+    repositioning_enabled: true
+    location_aware_assignment: true
+    human_initial_node: "2624"
+  robot_operations:
+    repositioning_enabled: true
+    location_aware_assignment: true
+    initial_node: "2624"
+    battery_capacity_kwh: 4.0
+    charging_station_count: 2
+    charging_power_kw: 2.0
+    decontamination_minutes: 7.0
+    decontamination_station_count: 2
+
+policies:
+  H:    {name: human_only, fleet: 0}
+  ARAD: {name: adaptive_hybrid}
+  DA:   {name: deadline_hybrid}
+  PX:   {name: travel_aware_hybrid}
+  RI:   {name: robot_if_idle}                                    # NEW (C1)
+  CD:   {name: class_dedicated, classes: [supply, medication]}   # NEW (C2)
+
+seeds:
+  main: [106000, 106029]          # E2, E10, E1 confirmation
+  sensitivity: [106100, 106119]   # E3-E8
+  horizon: [106300, 106314]       # E0
+  screening: [106900, 106904]     # E1
+  lhs_base: 106400                # seed = base + 2*point + replication
+  jirs_consistency: [103000, 103019]
+
+blocks:
+  E0_horizon:
+    warmup_days: [0, 7, 14]
+    measurement_days: [30, 60]
+    policies: [H, RI]
+    seeds: horizon
+  E0_jirs_consistency:
+    run_length: {warmup_days: 7, measurement_days: 7, clearance_days: 1}
+    policies: [H]
+    seeds: jirs_consistency
+  E1_lean:
+    staffing_scale: [0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00]
+    shape: {night: 8, day: 30, evening: 24}
+    # DEVIATION (decided 10.11.2026 after screening, report in the paper):
+    # planned {late_max: 0.05, urgent_late_max: 0.05} was infeasible for every roster;
+    # urgent lateness plateaus at 7.3% even with 496 h (25 min specimen deadline vs
+    # route and pickup times). New rule: overall <= 10% (as in the preprint
+    # calibration) and urgent <= 2 x full-roster screening value (2 x 0.073).
+    criteria: {late_max: 0.10, urgent_late_max: 0.146, incomplete_mean_max: 0.5}
+    screening: {seeds: screening, run_length: {warmup_days: 7, measurement_days: 7, clearance_days: 1}}
+    confirmation: {candidates: 3, seeds: main}
+  E2_main:
+    staffing: [moderate, lean]
+    task_mix: [balanced, source]
+    specimen_deadline: [25, 60]
+    policies: [H, ARAD, DA, PX, RI, CD]
+    seeds: main
+    primary_contrasts:   # Holm, family of 8
+      cells: {task_mix: balanced, specimen_deadline: 25}
+      staffing: [moderate, lean]
+      contrasts: [RI-H, ARAD-H, PX-H, CD-H]
+  E3_elevator:
+    elevator_bank_capacity: [2, 3, 4, 6, 8]
+    elevator_cycle_minutes: [1.2, 2.2, 4.0]
+    policies: [H, ARAD, RI]
+    staffing: [moderate]
+    extra: {staffing: lean, elevator_cycle_minutes: [2.2]}
+    seeds: sensitivity
+  E4_passengers:
+    passenger_elevator_arrivals_per_hour: [0, 6, 12, 24]
+    elevator_bank_capacity: [2, 4]
+    policies: [H, RI]
+    seeds: sensitivity
+  E5_pickup_ablation:
+    location_aware_assignment: [false, true]
+    elevator_bank_capacity: [2, 4]
+    policies: [H, RI]
+    seeds: sensitivity
+  E6_fleet_charging:
+    fleet: [1, 2, 4, 6]
+    battery_capacity_kwh: [2.0, 4.0]
+    charging_station_count: [1, 2]
+    charging_power_kw: [1.0, 2.0]
+    policies: [RI]
+    extra: [{policies: [H]}, {policies: [ARAD], fleet: [2, 4]}]
+    seeds: sensitivity
+  E7_cleaning:
+    decontamination_minutes: [3.0, 7.0, 12.0]
+    decontamination_station_count: [1, 2]
+    fleet: [2, 4]
+    policies: [RI]
+    seeds: sensitivity
+  E8_layout:                       # needs C5 (scale graph edges too)
+    layouts:
+      reference:  {distance_multiplier: 1.00, elevator_mode: preserve}
+      compact:    {distance_multiplier: 0.70, elevator_mode: preserve}
+      horizontal: {distance_multiplier: 1.30, elevator_mode: remove}
+      sprawling:  {distance_multiplier: 1.60, elevator_mode: preserve}
+      vertical:   {distance_multiplier: 0.90, elevator_mode: intensify}
+    policies: [H, ARAD, RI]
+    extra: {policies: [RI], fleet: [4]}
+    seeds: sensitivity
+  E9_lhs:
+    points: 256
+    replications: 2
+    policies: [H, RI]
+    factors:
+      demand_multiplier: [0.75, 1.25]
+      reliability: [0.95, 0.995]
+      coordination_minutes_mean: [1.0, 4.0]
+      congestion_sigma: [0.10, 0.35]
+      elevator_cycle_minutes: [1.2, 4.0]
+      elevator_bank_capacity: {integer: [2, 8]}
+      human_speed_m_per_min: [55, 90]
+      robot_speed_m_per_min: [35, 75]
+      handling_multiplier: [0.75, 1.25]
+  E10_mission_log:                 # needs C3; must reproduce E2 bit for bit
+    staffing: [moderate, lean]
+    cells: {task_mix: balanced, specimen_deadline: 25}
+    policies: [ARAD, RI, PX]
+    seeds: main

@@ -1,0 +1,22 @@
+base_config: hospital_freiburg_calibrated.yaml
+
+design:
+  method: latin_hypercube
+  sample_size: 512
+  replications: 4
+  seed: 20260922
+
+comparison:
+  policy: overflow_hybrid
+  fleet_size: 2
+
+parameters:
+  demand_multiplier: {low: 0.75, high: 1.25}
+  robot_reliability: {low: 0.95, high: 0.995}
+  coordination_minutes_mean: {low: 0.5, high: 4.0}
+  congestion_sigma: {low: 0.10, high: 0.35}
+  elevator_cycle_minutes: {low: 1.2, high: 6.0}
+  human_speed_m_per_min: {low: 55.0, high: 90.0}
+  robot_speed_m_per_min: {low: 35.0, high: 75.0}
+  service_time_multiplier: {low: 0.75, high: 1.25}
+  usable_block_minutes: {low: 5.0, high: 30.0}

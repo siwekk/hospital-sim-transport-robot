@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the accompanying article, the Zenodo data record and the Freiburg dataset."
+title: "Hospital delivery robot simulation: code"
+type: software
+authors:
+  - family-names: Siwek
+    given-names: Krzysztof
+    orcid: "https://orcid.org/0000-0003-2642-2319"
+    affiliation: "Warsaw University of Technology"
+    email: krzysztof.siwek@pw.edu.pl
+  - family-names: Świetlicka
+    given-names: Aleksandra
+    orcid: "https://orcid.org/0000-0002-2576-7625"
+    affiliation: "Poznań University of Technology"
+    email: aleksandra.swietlicka@put.poznan.pl
+version: 1.0.0
+date-released: 2026-11-11
+license: MIT
+keywords:
+  - discrete event simulation
+  - hospital logistics
+  - delivery robots
+  - elevator contention
+  - sensitivity analysis
+references:
+  - type: dataset
+    title: "Healthcare Logistics Dataset: GraphML Pathway Network and Transport Requests (University Medical Center Freiburg)"
+    authors:
+      - family-names: Hess
+        given-names: A.
+      - family-names: Stampa
+        given-names: D.
+    year: 2026
+    publisher:
+      name: Zenodo
+    doi: 10.5281/zenodo.19085901

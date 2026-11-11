@@ -1,0 +1,11 @@
+[project]
+name = "hospital-sim-transport-robot"
+version = "1.0.0"
+description = "Discrete event model of hospital transport with delivery robots, elevator contention and staffed handoffs"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+dependencies = ["networkx>=3.2", "numpy>=1.26", "pandas>=2.2", "PyYAML>=6.0", "simpy>=4.1,<5"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
