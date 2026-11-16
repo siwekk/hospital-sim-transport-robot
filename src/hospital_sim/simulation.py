@@ -101,7 +101,32 @@ class HospitalSimulation:
         elevator_capacity = max(
             1, int(config["hospital"].get("elevator_bank_capacity", 1))
         )
-        self.elevators = simpy.Resource(self.env, capacity=elevator_capacity)
+        hospital = config["hospital"]
+        # "pooled": one bank of identical cars for the whole building (reference).
+        # "groups": every elevator group of the network is a separate bank with its
+        # own number of cars, and each ride queues at the group it uses.
+        self.elevator_mode = str(hospital.get("elevator_mode", "pooled"))
+        if self.elevator_mode not in {"pooled", "groups"}:
+            raise ValueError(f"Unknown elevator mode: {self.elevator_mode}")
+        # Robot use of elevators: extra car time per ride (call, boarding, exit)
+        # and queue priority relative to people ("fifo", "first", "last").
+        self.robot_elevator_overhead = float(
+            hospital.get("robot_elevator_overhead_minutes", 0.0)
+        )
+        self.robot_elevator_priority = str(hospital.get("robot_elevator_priority", "fifo"))
+        if self.robot_elevator_priority not in {"fifo", "first", "last"}:
+            raise ValueError(f"Unknown robot elevator priority: {self.robot_elevator_priority}")
+        resource = (
+            simpy.Resource if self.robot_elevator_priority == "fifo" else simpy.PriorityResource
+        )
+        self.elevators = resource(self.env, capacity=elevator_capacity)
+        self.elevator_groups: dict[int, simpy.Resource] = {}
+        if self.elevator_mode == "groups":
+            node_cars = {str(k): int(v) for k, v in hospital["elevator_node_cars"].items()}
+            for gid, nodes in self.router.elevator_groups().items():
+                cars = max(node_cars.get(node, 1) for node in nodes)
+                self.elevator_groups[gid] = resource(self.env, capacity=cars)
+        self.elevator_route_mismatch = 0
         self.robot_batch_queue = simpy.Store(self.env)
         self.last_elevator_arrival: float | None = None
         # Hour-of-day elevator statistics for a time-varying queue check.
@@ -142,7 +167,12 @@ class HospitalSimulation:
             ),
             congestion_sigma=float(hospital["congestion_sigma"]),
             rng=self.rng,
-        )
+        ) + self._robot_ride_overhead(origin, destination, robot=robot)
+
+    def _robot_ride_overhead(self, origin: str, destination: str, *, robot: bool) -> float:
+        if not robot or self.robot_elevator_overhead <= 0:
+            return 0.0
+        return self.router.estimate(origin, destination).elevator_rides * self.robot_elevator_overhead
 
     def _deterministic_travel_minutes(
         self, origin: str, destination: str, *, robot: bool
@@ -155,7 +185,14 @@ class HospitalSimulation:
             + route.elevator_rides * float(hospital["elevator_cycle_minutes"])
             + route.elevator_floors
             * float(hospital.get("elevator_travel_per_floor_minutes", 0.0))
-        )
+        ) + self._robot_ride_overhead(origin, destination, robot=robot)
+
+    def _elevator_request(self, bank: simpy.Resource, *, robot: bool):
+        if self.robot_elevator_priority == "fifo":
+            return bank.request()
+        if not robot:
+            return bank.request(priority=1)
+        return bank.request(priority=0 if self.robot_elevator_priority == "first" else 2)
 
     def _request_human_support(
         self, task: DeliveryTask, duration_minutes: float, support_kind: str
@@ -219,6 +256,7 @@ class HospitalSimulation:
         planned_duration: float,
         *,
         measured: bool,
+        robot: bool = False,
     ):
         hospital = self.config["hospital"]
         if not hospital.get("explicit_elevator_contention", False):
@@ -229,15 +267,21 @@ class HospitalSimulation:
             route.elevator_rides * float(hospital["elevator_cycle_minutes"])
             + route.elevator_floors
             * float(hospital.get("elevator_travel_per_floor_minutes", 0.0))
-        )
+        ) + self._robot_ride_overhead(origin, destination, robot=robot)
         if elevator_service <= 0:
             yield self.env.timeout(planned_duration)
             return planned_duration
         non_elevator = max(0.0, planned_duration - elevator_service)
+        if self.elevator_mode == "groups":
+            return (
+                yield from self._execute_group_route(
+                    origin, destination, non_elevator, measured=measured, robot=robot
+                )
+            )
         yield self.env.timeout(non_elevator / 2.0)
         queued_at = self.env.now
         self._record_elevator_arrival(queued_at, elevator_service)
-        with self.elevators.request() as request:
+        with self._elevator_request(self.elevators, robot=robot) as request:
             yield request
             elevator_wait = self.env.now - queued_at
             if measured:
@@ -248,6 +292,72 @@ class HospitalSimulation:
             yield from self._hold_elevator(elevator_service)
         yield self.env.timeout(non_elevator / 2.0)
         return planned_duration + elevator_wait
+
+    def _execute_group_route(
+        self,
+        origin: str,
+        destination: str,
+        non_elevator: float,
+        *,
+        measured: bool,
+        robot: bool,
+    ):
+        """Walk, then ride each elevator group of the path in turn, queueing at each."""
+        hospital = self.config["hospital"]
+        rides = self.router.elevator_group_rides(origin, destination)
+        cycle = float(hospital["elevator_cycle_minutes"])
+        per_floor = float(hospital.get("elevator_travel_per_floor_minutes", 0.0))
+        overhead = self.robot_elevator_overhead if robot else 0.0
+        if not rides:
+            # The recorded route has an elevator but the network path has none.
+            self.elevator_route_mismatch += 1
+            yield self.env.timeout(non_elevator)
+            return non_elevator
+        segment = non_elevator / (len(rides) + 1)
+        total = 0.0
+        for group, floors in rides:
+            yield self.env.timeout(segment)
+            service = cycle + floors * per_floor + overhead
+            queued_at = self.env.now
+            self._record_elevator_arrival(queued_at, service)
+            with self._elevator_request(self.elevator_groups[group], robot=robot) as request:
+                yield request
+                wait = self.env.now - queued_at
+                if measured:
+                    self.metrics.elevator_requests += 1
+                    self.metrics.elevator_wait_minutes += wait
+                self._record_elevator_wait(queued_at, wait)
+                self.last_elevator_wait = wait
+                yield from self._hold_elevator(service)
+            total += segment + wait + service
+        yield self.env.timeout(segment)
+        return total + segment
+
+    def _background_group_trip(self, bank: simpy.Resource, service: float):
+        with self._elevator_request(bank, robot=False) as request:
+            yield request
+            yield from self._hold_elevator(service)
+
+    def _generate_background_group_load(self, end_minutes: float):
+        """Unobserved use of each group (patients, beds, visitors) as a Poisson stream
+        that occupies a given share of the group's car time."""
+        hospital = self.config["hospital"]
+        share = float(hospital.get("elevator_background_utilization", 0.0))
+        service = float(
+            hospital.get("passenger_elevator_service_minutes", hospital["elevator_cycle_minutes"])
+        )
+        banks = list(self.elevator_groups.values())
+        rates = [share * bank.capacity / service for bank in banks]
+        total_rate = sum(rates)
+        if total_rate <= 0:
+            return
+        weights = [rate / total_rate for rate in rates]
+        while self.env.now < end_minutes:
+            yield self.env.timeout(self.passenger_rng.expovariate(total_rate))
+            if self.env.now >= end_minutes:
+                break
+            bank = self.passenger_rng.choices(banks, weights=weights)[0]
+            self.env.process(self._background_group_trip(bank, service))
 
     def _record_elevator_arrival(self, arrived_at: float, service: float) -> None:
         if not self.measurement_start <= arrived_at < self.measurement_end:
@@ -312,13 +422,16 @@ class HospitalSimulation:
         if overlap > 0:
             self.metrics.elevator_busy_minutes += overlap
 
-    def _execute_transport(self, task: DeliveryTask, planned_duration: float):
+    def _execute_transport(
+        self, task: DeliveryTask, planned_duration: float, *, robot: bool = False
+    ):
         return (
             yield from self._execute_route(
                 task.origin,
                 task.destination,
                 planned_duration,
                 measured=task.created_at >= self.measurement_start,
+                robot=robot,
             )
         )
 
@@ -368,7 +481,14 @@ class HospitalSimulation:
             ),
         )
 
-    def _elevator_pressure(self) -> float:
+    def _elevator_pressure(self, task: DeliveryTask | None = None) -> float:
+        if self.elevator_mode == "groups" and task is not None:
+            groups = {g for g, _ in self.router.elevator_group_rides(task.origin, task.destination)}
+            return max(
+                ((bank.count + len(bank.queue)) / bank.capacity
+                 for gid, bank in self.elevator_groups.items() if gid in groups),
+                default=0.0,
+            )
         return (
             self.elevators.count + len(self.elevators.queue)
         ) / self.elevators.capacity
@@ -396,7 +516,7 @@ class HospitalSimulation:
             task.origin, task.destination, robot=True
         )
         base = pickup + task.loading_minutes + transport + task.receiving_minutes
-        pressure = self._elevator_pressure()
+        pressure = self._elevator_pressure(task)
         inflation = float(self.config["robots"].get("adaptive_elevator_inflation", 0.15))
         return {
             "robot_id": float(robot["robot_id"]),
@@ -516,9 +636,7 @@ class HospitalSimulation:
                     predicted += self._deterministic_travel_minutes(
                         str(robot_location), task.origin, robot=True
                     )
-            elevator_pressure = (
-                self.elevators.count + len(self.elevators.queue)
-            ) / self.elevators.capacity
+            elevator_pressure = self._elevator_pressure(task)
             support_pressure = max(
                 (self.chargers.count + len(self.chargers.queue))
                 / self.chargers.capacity,
@@ -966,6 +1084,7 @@ class HospitalSimulation:
                     task.origin,
                     reposition,
                     measured=task.created_at >= self.measurement_start,
+                    robot=True,
                 )
             loading_total = yield from self._request_human_support(
                 task,
@@ -981,6 +1100,7 @@ class HospitalSimulation:
                 task.destination,
                 travel_duration,
                 measured=task.created_at >= self.measurement_start,
+                robot=True,
             )
             receiving_total = yield from self._request_human_support(
                 task, task.receiving_minutes, "receiving"
@@ -1009,8 +1129,9 @@ class HospitalSimulation:
                     task.origin,
                     reposition,
                     measured=task.created_at >= self.measurement_start,
+                    robot=True,
                 )
-            mission_actual = yield from self._execute_transport(task, duration)
+            mission_actual = yield from self._execute_transport(task, duration, robot=True)
             duration = reposition_actual + mission_actual
             human_burden = coordination
         if robot is not None:
@@ -1111,7 +1232,7 @@ class HospitalSimulation:
             recovery = self.rng.expovariate(1.0 / recovery_mean)
             coordination += recovery
             duration += recovery
-        duration = yield from self._execute_transport(lead, duration)
+        duration = yield from self._execute_transport(lead, duration, robot=True)
         if robot is not None:
             robot["battery_kwh"] = max(0.0, robot["battery_kwh"] - energy)
         measured = [task for task in tasks if task.created_at >= self.measurement_start]
@@ -1212,7 +1333,7 @@ class HospitalSimulation:
         )
         queued_at = self.env.now
         self._record_elevator_arrival(queued_at, service_minutes)
-        with self.elevators.request() as request:
+        with self._elevator_request(self.elevators, robot=False) as request:
             yield request
             if measured:
                 self.metrics.passenger_elevator_requests += 1
@@ -1330,6 +1451,8 @@ class HospitalSimulation:
             )
         ) > 0:
             self.env.process(self._generate_passenger_elevator_load(total_minutes))
+        if self.elevator_mode == "groups":
+            self.env.process(self._generate_background_group_load(total_minutes))
         if self.config.get("scenario", {}).get("policy") == "batch_overflow":
             self.env.process(self._batch_dispatcher())
         if self.parameters.get("empirical_daily_requests"):
@@ -1425,10 +1548,16 @@ class HospitalSimulation:
             ),
         }
         window_minutes = simulation_days * 24.0 * 60.0
-        elevator_capacity = int(self.elevators.capacity)
+        elevator_capacity = (
+            sum(bank.capacity for bank in self.elevator_groups.values())
+            if self.elevator_mode == "groups"
+            else int(self.elevators.capacity)
+        )
         arrivals = self.metrics.elevator_window_arrivals
         result.update(
             robot_coverage=self.metrics.robot_completed / created,
+            elevator_mode=self.elevator_mode,
+            elevator_route_mismatch=self.elevator_route_mismatch,
             tasks_generated=self.task_counter,
             elevator_bank_capacity=elevator_capacity,
             elevator_utilization=self.metrics.elevator_busy_minutes

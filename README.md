@@ -1,27 +1,32 @@
-# Hospital delivery robots in simulation: pickup travel, peak hour elevator load and staffed handoffs
+# Hospital delivery robots in simulation: pickup travel, peak-hour elevator load and staffed handoffs
 
 **Krzysztof Siwek**<sup>1</sup> and **Aleksandra Świetlicka**<sup>2</sup>
 
 <sup>1</sup> Faculty of Electrical Engineering, Warsaw University of Technology, Warsaw, Poland
 <sup>2</sup> Institute of Automatic Control and Robotics, Poznań University of Technology, Poznań, Poland
 
-Code for the article *State based dispatch of hospital delivery robots in simulation: the role of pickup travel, peak hour elevator load and staffed handoffs*.
+Code for the article *State-based dispatch of hospital delivery robots in simulation: the role of pickup travel, peak-hour elevator load and staffed handoffs*.
 
-A discrete event model (Python 3.12, SimPy 4.1) replays 33,079 transport requests of the University Medical Center Freiburg on its pathway network. It includes pickup travel, a shared elevator bank with passenger traffic, charging, cleaning, and staffed handoffs. The study is a conditional scenario analysis: outcome levels are not estimates for the Freiburg hospital.
+A discrete-event model (Python 3.12, SimPy 4.1) replays 33,079 transport requests of the University Medical Center Freiburg on its pathway network. It includes pickup travel, a shared elevator bank (or, as a variant, the 34 recorded elevator groups), passenger traffic, charging, cleaning, and handoffs that occupy the transporters (or, as a bracket, staff outside the transporter pool). The study is a conditional scenario analysis: outcome levels are not estimates for the Freiburg hospital.
 
 - **Code** (this repository): simulator, experiment runner, analysis scripts, tests.
-- **Data** (Zenodo, DOI to be inserted): raw per-run results of all experiment blocks, frozen designs with manifests, analysis tables.
+- **Data** (Zenodo, <https://doi.org/10.5281/zenodo.24146263>): raw per-run results of the experiment blocks, frozen designs with manifests, analysis tables.
 - **Input data**: transport requests and pathway network from Hess and Stampa, <https://doi.org/10.5281/zenodo.19085901>. The derived model inputs are in `data/processed/`.
 
 ## Layout
 
 ```
-src/hospital_sim/   simulator: demand, routing, entities, simulation, queueing approximations
-configs/            hospital and robot configuration, frozen design (design_art1*.yaml)
+src/hospital_sim/   simulator: demand, routing (incl. elevator groups), entities, simulation,
+                    queueing approximations
+configs/            hospital and robot configuration; designs design_art1.yaml (frozen),
+                    design_art1_supplement.yaml and design_art1_revision.yaml (post hoc blocks)
 scripts/            run_design.py (runner), analyze_*.py, validate_model.py, strengthen_offline.py,
-                    reconcile_preprint.py, make_assets.py (figures and tables of the article)
+                    elevator_groups.py, check_identity.py, reconcile_preprint.py,
+                    make_assets.py (figures and tables of the article), pipeline_*.sh
 tests/              model, routing, dispatch accounting, queueing and change-specific tests
-data/processed/     combined_parameters.json (Freiburg + MIMIC-IV demo task mix), mimic_parameters.json
+data/processed/     combined_parameters.json (Freiburg + MIMIC-IV demo task mix),
+                    elevator_node_cars.json (cars per elevator node, from num_resources),
+                    mimic_parameters.json
 ```
 
 ## Setup
@@ -37,19 +42,29 @@ python -m venv .venv
 python -m pytest -q -p no:cacheprovider
 ```
 
-Two tests compare against material that is not part of this repository and are skipped when it is absent: equality with the earlier simulator of the preprint (arXiv:2610.05971) and equality with the JIRS study outputs.
+The suite has 52 tests. Four compare against material that is not part of this repository and are skipped when it is absent: equality with the earlier simulator of the preprint (arXiv:2610.05971, three tests) and equality with outputs of a related study (one test).
 
 ## Reproducing the experiments
 
-The design (`configs/design_art1.yaml`, supplement `configs/design_art1_supplement.yaml`) defines blocks E0–E10 and S1–S3. Each block writes `results/<block>/runs.jsonl` and a manifest with SHA-256 hashes of the design, inputs and code; interrupted runs resume.
+The designs define the blocks of Table 2 of the article, 10,569 runs in total, which take about three hours on twelve cores. `design_art1.yaml` also holds a 20-run consistency block (`E0_jirs_consistency`) that the article does not report.
+
+| Design file | Blocks |
+|---|---|
+| `configs/design_art1.yaml` (frozen before any comparison of rules) | E0 run length, E1 roster calibration, E2 main comparison, E3 elevator bank, E4 passenger traffic, E5 pickup travel, E6 fleet and charging, E7 cleaning, E8 layout, E9 global sensitivity, E10 mission log |
+| `configs/design_art1_supplement.yaml` (post hoc) | S1 ideal substitute, S2 idle positioning, S3 elevator bank with hourly logging |
+| `configs/design_art1_revision.yaml` (post hoc) | R1 handoffs outside the transporter pool, R2 recorded elevator groups, R3 robot use of elevators, R4 roster sweep, R5 elevator allowance α |
+
+Each block writes `results/<block>/runs.jsonl` and a manifest with SHA-256 hashes of the design, inputs and code; interrupted runs resume.
 
 ```bash
-python -I scripts/run_design.py --all --dry-run              # list blocks and run counts
-python -I scripts/run_design.py --block E1_lean --workers 12
+python -I scripts/run_design.py --all --dry-run                                   # blocks and run counts
 python -I scripts/run_design.py --block E2_main --workers 12
+python -I scripts/run_design.py --design configs/design_art1_revision.yaml --block R1_handoff --workers 12
 ```
 
-`--quick` (1 + 1 days), `--limit N` and `--seeds K` only check that a block works and do not produce results. A full study takes about two hours on twelve cores. `scripts/pipeline_*.sh` are the shell pipelines used on the compute server.
+`--quick` (1 + 1 days), `--limit N` and `--seeds K` only check that a block works and do not produce results. `scripts/pipeline_*.sh` are the shell pipelines used on the compute server.
+
+`scripts/check_identity.py BLOCK [DESIGN] [N]` reruns stored jobs of a block with the current code and reports any field that differs. On the Linux server used for the study, the code with elevator groups and robot elevator options reproduces stored runs of E2, E3/S3 and E4 in every field; on another platform the last binary digit of a few floating-point sums may differ.
 
 ## Reproducing the analysis without rerunning
 
@@ -61,15 +76,19 @@ python -I scripts/analyze_main.py
 python -I scripts/strengthen_offline.py
 python -I scripts/analyze_supplement.py
 python -I scripts/validate_model.py routes
+python -I scripts/elevator_groups.py <Freiburg dataset folder> results/elevator_groups/groups.json
 python -I scripts/make_assets.py          # writes assets/figures, assets/tables, assets/numbers.json
 ```
 
-The scripts print their exact arguments with `--help`. Raw results are not tracked in git (`.gitignore`).
+`elevator_groups.py` reads `Network.graphml` and `Orders.csv` of the Freiburg dataset and writes the use of each elevator group by the recorded requests (Section 3.4 of the article). The scripts print their exact arguments with `--help`. Raw results are not tracked in git (`.gitignore`).
 
 ## Notes on the code
 
 - Dispatch rules of the preprint (H, ARAD, DA, PX) are kept; added are robot-if-idle (RI) and class-dedicated (CD) rules, a mission log, elevator load statistics, a router-wide building layout transform, and an optional return-to-base positioning rule. With the shift-end fix disabled (`hospital.fix_shift_end_race: false`) the preprint rules reproduce the earlier simulator bit for bit.
 - The shift-end fix (default on) corrects a race in the original code in which a request arriving at the exact end of a worker's shift could be lost.
+- Handoffs: `robots.schedule_human_support: true` (reference) places loading and receiving in the transporters' queue; `false` gives the bracket in which staff outside the transporter pool handle the robot.
+- Elevators: `hospital.elevator_mode: pooled` (reference) uses one bank of `elevator_bank_capacity` cars; `groups` gives every elevator group of the network its own bank with its recorded number of cars (`elevator_node_cars`), each ride queueing at its group, and `elevator_background_utilization` sets the share of car time taken by unobserved use.
+- Robot use of elevators: `hospital.robot_elevator_overhead_minutes` adds car time per robot ride, and `hospital.robot_elevator_priority` (`fifo`, `first`, `last`) sets the queue priority of robots. The defaults leave the reference configuration unchanged.
 - Elevator and route checks (`validate_model.py`) are consistency checks of the model, not validation against observed outcomes, which the public data do not permit.
 
 ## License and citation

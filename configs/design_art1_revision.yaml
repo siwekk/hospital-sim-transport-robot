@@ -1,0 +1,40 @@
+# Artykul 1 (Autonomous Robots) - blok rewizyjny R1, dodany 16.11.2026 po recenzji (poprawki1.md).
+# Post hoc, eksploracyjny. Zamrozony projekt design_art1.yaml i suplement pozostaja bez zmian.
+extends: design_art1.yaml
+
+blocks:
+  # Optymistyczny skraj obslugi robota: zaladunek, odbior i czyszczenie wykonuje personel
+  # spoza puli transporterow, obecny w chwili przyjazdu robota (schedule_human_support: false).
+  # Te same komorki i ziarna co wiersze glowne E2 (balanced, 25 min), aby roznice byly sparowane.
+  R1_handoff:
+    staffing: [moderate, lean]
+    policies: [H, RI, CD, DA, ARAD, PX]
+    seeds: main
+
+  # Grupy wind z sieci (34 grupy, 61 kabin, num_resources z GraphML) zamiast wspolnej puli 4 kabin.
+  # Nieobserwowany ruch tla (pacjenci, lozka, odwiedzajacy) zajmuje dany udzial czasu kabin kazdej grupy.
+  R2_elevator_groups:
+    staffing: [moderate, lean]
+    background_utilization: [0.0, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+    policies: [H, ARAD, RI]
+    seeds: sensitivity
+
+  # Robot w windzie (wspolna pula): narzut czasu kabiny na przejazd i priorytet w kolejce.
+  R3_robot_elevator:
+    cells: [[moderate, 4], [lean, 4], [moderate, 3]]
+    variants: [[0.0, fifo], [0.5, fifo], [1.0, fifo], [0.0, first], [0.0, last]]
+    seeds: sensitivity
+
+  # Wszystkie przeskalowane rostery z kalibracji (E1), pelna dlugosc przebiegu.
+  R4_roster_sweep:
+    staffing_scale: [0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00]
+    shape: {night: 8, day: 30, evening: 24}
+    policies: [H, ARAD, RI]
+    seeds: sensitivity
+
+  # Parametr inflacji windowej alpha w predykcji przyjecia (rown. 2); H z bloku E2.
+  R5_alpha:
+    staffing: [moderate, lean]
+    alpha: [0.0, 0.15, 0.30, 0.60]
+    policies: [RI, ARAD]
+    seeds: main

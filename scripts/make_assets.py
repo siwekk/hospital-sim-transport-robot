@@ -114,6 +114,185 @@ def table_main(e2, s1, numbers) -> dict:
     return effects
 
 
+def table_handoff(e2, r1, effects, numbers) -> None:
+    """Revision block R1: handoffs by staff outside the transporter pool (optimistic bracket)."""
+    cells = main_cells(e2)
+    lines, out = [], {}
+    for roster, label in ROSTERS:
+        base = cells[(cells.label_staffing == roster) & (cells.policy_key == "H")].set_index("seed")
+        r1_base = r1[(r1.label_staffing == roster) & (r1.policy_key == "H")].set_index("seed")
+        same = np.allclose(r1_base.loc[base.index, LATE], base[LATE], rtol=0, atol=0)
+        out[f"{roster}|H_identical"] = bool(same)
+        lines.append(rf"\multicolumn{{6}}{{l}}{{\textit{{{label}}}}}\\")
+        for key, name in RULES:
+            staffed = cells[(cells.label_staffing == roster)
+                            & (cells.policy_key == key)].set_index("seed")
+            group = r1[(r1.label_staffing == roster) & (r1.policy_key == key)].set_index("seed")
+            diff = ci((group[LATE] - base.loc[group.index, LATE]) * 100)
+            gap = ci((group[LATE] - staffed.loc[group.index, LATE]) * 100)
+            cov = float(group.robot_coverage.mean() * 100)
+            effects[(roster, key + "@out")] = diff
+            out[f"{roster}|{key}"] = {"coverage": cov, "diff": diff, "vs_staffed": gap,
+                                      "late": float(group[LATE].mean() * 100),
+                                      "urgent": float(group.urgent_late_fraction.mean() * 100)}
+            lines.append(f"\\quad {name} & {fmt(float(staffed.robot_coverage.mean() * 100), 1)} & "
+                         f"{fmt(cov, 1)} & {signed(effects[(roster, key)][0])} & "
+                         f"{signed(diff[0])} & {signed(diff[1])} to {signed(diff[2])}\\\\")
+    write("handoff.tex", lines)
+    numbers["handoff"] = out
+
+
+def table_groups(r2, s3, numbers) -> None:
+    """Revision block R2: elevator groups of the network instead of the pooled bank."""
+    groups = json.loads((RESULTS / "elevator_groups" / "groups.json").read_text("utf-8"))["summary"]
+    lines, out = [], {"network": {k: groups[k] for k in (
+        "groups", "cars", "rides", "groups_used", "cars_in_used_groups")},
+        "top_groups": groups["table"][:5]}
+
+    def cell(frame, roster, policy):
+        return frame[(frame.label_staffing == roster) & (frame.policy_key == policy)].set_index("seed")
+
+    pooled = s3[(s3.label_servers == 4) & (s3.label_cycle == 2.2)]
+    rows = [("Pooled bank, 4 cars", pooled)] + [
+        (f"Groups, background {share:.0%}".replace("%", r"\%"), r2[r2.label_background == share])
+        for share in sorted(r2.label_background.unique())]
+    for label, frame in rows:
+        values = []
+        for roster, _ in ROSTERS:
+            base = cell(frame, roster, "H")
+            values.append(fmt(float(base[LATE].mean() * 100), 1))
+            for key in ("ARAD", "RI"):
+                group = cell(frame, roster, key)
+                diff = ci((group[LATE] - base.loc[group.index, LATE]) * 100)
+                values.append(signed(diff[0], 2))
+                out[f"{label}|{roster}|{key}"] = diff
+            out[f"{label}|{roster}|H"] = float(base[LATE].mean() * 100)
+            out[f"{label}|{roster}|wait"] = float(base.mean_elevator_wait_minutes.mean())
+            values.append(fmt(float(base.mean_elevator_wait_minutes.mean()), 2))
+        lines.append(f"{label} & " + " & ".join(values) + r"\\")
+    write("groups.tex", lines)
+    numbers["groups"] = out
+
+
+def table_robot_elevator(r3, numbers) -> None:
+    """Revision block R3: robot use of the pooled bank (car time per ride, priority)."""
+    cells = [("moderate", 4, "Reference roster, 4 cars"), ("lean", 4, "Lean roster, 4 cars"),
+             ("moderate", 3, "Reference roster, 3 cars")]
+    names = {"overhead=0.0|priority=fifo": "No overhead, first come",
+             "overhead=0.5|priority=fifo": "0.5 min per ride",
+             "overhead=1.0|priority=fifo": "1.0 min per ride",
+             "overhead=0.0|priority=first": "Robots served first",
+             "overhead=0.0|priority=last": "Robots served last"}
+    lines, out = [], {}
+    for variant, label in names.items():
+        values = []
+        for roster, servers, _ in cells:
+            frame = r3[(r3.label_staffing == roster) & (r3.label_servers == servers)]
+            base = frame[frame.policy_key == "H"].set_index("seed")
+            group = frame[(frame.policy_key == "RI") & (frame.label_variant == variant)].set_index("seed")
+            diff = ci((group[LATE] - base.loc[group.index, LATE]) * 100)
+            cov = float(group.robot_coverage.mean() * 100)
+            values += [fmt(cov, 1), signed(diff[0], 2)]
+            out[f"{variant}|{roster}|{servers}"] = {"diff": diff, "coverage": cov,
+                                                    "H": float(base[LATE].mean() * 100)}
+        lines.append(f"{label} & " + " & ".join(values) + r"\\")
+    write("robot_elevator.tex", lines)
+    numbers["robot_elevator"] = out
+
+
+def figure_roster(r4, numbers) -> None:
+    """Revision block R4: human lateness and robot penalty over all scaled rosters."""
+    rows = []
+    for scale, frame in r4.groupby("label_scale"):
+        base = frame[frame.policy_key == "H"].set_index("seed")
+        row = {"scale": float(scale), "hours": float(base.staffed_hours_per_day.mean()),
+               "H": ci(base[LATE] * 100), "utilization": float(base.human_utilization.mean() * 100)}
+        for key in ("ARAD", "RI"):
+            group = frame[frame.policy_key == key].set_index("seed")
+            row[key] = ci((group[LATE] - base.loc[group.index, LATE]) * 100)
+        rows.append(row)
+    rows.sort(key=lambda r: r["hours"])
+    numbers["roster_sweep"] = rows
+    hours = np.array([r["hours"] for r in rows])
+    fig, axes = plt.subplots(1, 2, figsize=(6.3, 2.5))
+    left, right = axes
+    left.plot(hours, [r["H"][0] for r in rows], "o-", color=GREY, ms=3.5, lw=1.2)
+    left.set_ylabel("Late or incomplete, %")
+    left.set_title("Human transport", loc="left")
+    for key, color, name in (("RI", RED, "Robot if idle"), ("ARAD", PURPLE, "ARAD")):
+        mean = np.array([r[key][0] for r in rows])
+        low = np.array([r[key][1] for r in rows])
+        high = np.array([r[key][2] for r in rows])
+        right.fill_between(hours, low, high, color=color, alpha=0.18, lw=0)
+        right.plot(hours, mean, "o-", color=color, ms=3.5, lw=1.2, label=name)
+    right.axhline(0, color="#555555", lw=0.7)
+    right.set_ylabel("Difference against H, pp")
+    right.set_title("Two robots, staffed handoffs", loc="left")
+    right.legend(frameon=False, loc="upper right")
+    for axis in axes:
+        for x, label in ((232, "lean"), (496, "reference")):
+            axis.axvline(x, color="#BBBBBB", lw=0.7, ls=(0, (3, 3)))
+            low, high = axis.get_ylim()
+            axis.text(x + 6, high - 0.04 * (high - low), label, fontsize=6.5, color="#777777",
+                      ha="left", va="top")
+        axis.set_xlabel("Staffed hours per day")
+        axis.grid(axis="y")
+        axis.set_axisbelow(True)
+    fig.tight_layout()
+    fig.savefig(FIG / "roster.pdf")
+    plt.close(fig)
+
+
+def table_alpha(e2, r5, numbers) -> None:
+    """Revision block R5: elevator inflation parameter of the admission prediction."""
+    cells = main_cells(e2)
+    lines, out = [], {}
+    for alpha in sorted(r5.label_alpha.unique()):
+        values = []
+        for roster, _ in ROSTERS:
+            base = cells[(cells.label_staffing == roster) & (cells.policy_key == "H")].set_index("seed")
+            for key in ("RI", "ARAD"):
+                group = r5[(r5.label_staffing == roster) & (r5.label_alpha == alpha)
+                           & (r5.policy_key == key)].set_index("seed")
+                diff = ci((group[LATE] - base.loc[group.index, LATE]) * 100)
+                cov = float(group.robot_coverage.mean() * 100)
+                values += [fmt(cov, 1), signed(diff[0], 2)]
+                out[f"{alpha}|{roster}|{key}"] = {"coverage": cov, "diff": diff}
+        lines.append(f"{alpha:.2f} & " + " & ".join(values) + r"\\")
+    write("alpha.tex", lines)
+    numbers["alpha"] = out
+
+
+def lhs_structure(e9, numbers) -> None:
+    """Why the linear rank model explains little of the robot penalty."""
+    wide = e9.pivot_table(index=["label_point", "replication"], columns="policy_key", values=LATE)
+    penalty = ((wide.RI - wide.H) * 100).unstack("replication")
+    human = (wide.H * 100).unstack("replication")
+    mean_penalty, mean_human = penalty.mean(axis=1), human.mean(axis=1)
+    noise = float(((penalty[0] - penalty[1]) ** 2).mean() / 4.0)  # variance of a 2-replication mean
+    coord = e9.groupby("label_point")["lhs_coordination_minutes_mean"].first().loc[penalty.index]
+    h, y = mean_human.to_numpy(), mean_penalty.to_numpy()
+    design = np.column_stack([np.ones_like(h), h, h ** 2, h ** 3, coord.to_numpy()])
+    coef, *_ = np.linalg.lstsq(design, y, rcond=None)
+    r2 = 1 - ((y - design @ coef) ** 2).sum() / ((y - y.mean()) ** 2).sum()
+    folds = np.array_split(np.random.default_rng(1).permutation(len(y)), 8)
+    pred = np.empty_like(y)
+    for fold in folds:
+        train = np.setdiff1d(np.arange(len(y)), fold)
+        c, *_ = np.linalg.lstsq(design[train], y[train], rcond=None)
+        pred[fold] = design[fold] @ c
+    cv = 1 - ((y - pred) ** 2).sum() / ((y - y.mean()) ** 2).sum()
+    edges = [0, 2, 5, 10, 20, 40, 70, 100]
+    bins = pd.cut(h, edges)
+    binned = pd.Series(y).groupby(bins, observed=True).agg(["count", "mean"])
+    numbers["lhs_structure"] = {
+        "noise_share": noise / float(mean_penalty.var(ddof=1)),
+        "replication_spearman": float(stats.spearmanr(penalty[0], penalty[1])[0]),
+        "saturation_r2": float(r2), "saturation_cv_r2": float(cv),
+        "binned": {str(k): [int(v["count"]), float(v["mean"])] for k, v in binned.iterrows()},
+    }
+
+
 def table_elevator(s3, queue, numbers) -> pd.DataFrame:
     human = s3[s3.policy_key == "H"]
     q = queue[queue.policy_key == "H"]
@@ -263,18 +442,23 @@ def other_numbers(e6, e7, e9, e0, numbers) -> None:
 def figure_effects(effects) -> None:
     arms = [("+1", "1 extra transporter"), ("+2", "2 extra transporters"),
             ("+4", "4 extra transporters")] + RULES
-    fig, axes = plt.subplots(1, 2, figsize=(6.3, 2.7), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(6.3, 3.3), sharey=True)
     for axis, (roster, label) in zip(axes, ROSTERS):
         for position, (key, _) in enumerate(arms):
-            mean, low, high = effects[(roster, key)]
             substitute = key.startswith("+")
-            color = BLUE if substitute else RED
-            axis.plot([low, high], [position, position], color=color, lw=1.4)
-            axis.plot(mean, position, "s" if substitute else "o", color=color, ms=5,
-                      mec="white", mew=0.8)
-            offset = 0.25 if mean >= 0 else -0.25
-            axis.text(mean + offset, position, f"{mean:+.2f}".replace("-", "−"),
-                      va="center", ha="left" if mean >= 0 else "right", fontsize=7, color=INK)
+            variants = [(key, 0.0, BLUE if substitute else RED, "s" if substitute else "o")]
+            if not substitute and (roster, key + "@out") in effects:
+                variants = [(key, -0.17, RED, "o"), (key + "@out", 0.17, GREEN, "^")]
+            for variant, shift, color, marker in variants:
+                mean, low, high = effects[(roster, variant)]
+                y = position + shift
+                axis.plot([low, high], [y, y], color=color, lw=1.4)
+                axis.plot(mean, y, marker, color=color, ms=5 if marker != "^" else 5.5,
+                          mec="white", mew=0.8)
+                offset = 0.25 if mean >= 0 else -0.25
+                axis.text(mean + offset, y, f"{mean:+.2f}".replace("-", "−"),
+                          va="center", ha="left" if mean >= 0 else "right",
+                          fontsize=6.5 if shift else 7, color=INK)
         axis.axvline(0, color="#555555", lw=0.7)
         axis.axhline(2.5, color="#BBBBBB", lw=0.6, ls=(0, (3, 3)))
         axis.set_title(label, loc="left")
@@ -287,7 +471,10 @@ def figure_effects(effects) -> None:
     axes[0].invert_yaxis()
     axes[0].text(6.8, 1.0, "extra staff,\nno robots", color=BLUE, fontsize=7, ha="right",
                  va="center")
-    axes[0].text(6.8, 3.4, "two robots", color=RED, fontsize=7, ha="right", va="center")
+    axes[0].text(6.8, 3.4, "two robots,\nstaffed handoffs", color=RED, fontsize=7, ha="right",
+                 va="center")
+    axes[0].text(6.8, 4.9, "two robots, handoffs\noutside the pool", color=GREEN, fontsize=7,
+                 ha="right", va="center")
     fig.tight_layout()
     fig.savefig(FIG / "effects.pdf")
     plt.close(fig)
@@ -399,6 +586,11 @@ def main() -> None:
         runs("S3_elevator_scv")
     queue = pd.read_csv(RESULTS / "validation" / "elevator_queue_S3_elevator_scv.csv")
     effects = table_main(e2, s1, numbers)
+    table_handoff(e2, runs("R1_handoff"), effects, numbers)
+    table_groups(runs("R2_elevator_groups"), s3, numbers)
+    table_robot_elevator(runs("R3_robot_elevator"), numbers)
+    figure_roster(runs("R4_roster_sweep"), numbers)
+    table_alpha(e2, runs("R5_alpha"), numbers)
     elevator = table_elevator(s3, queue, numbers)
     table_positioning(s2, runs("E5_pickup_ablation"), numbers)
     table_layout(runs("E8_layout"), numbers)
@@ -406,6 +598,7 @@ def main() -> None:
     table_passengers(runs("E4_passengers"), numbers)
     other_numbers(runs("E6_fleet_charging"), runs("E7_cleaning"), runs("E9_lhs"),
                   runs("E0_horizon"), numbers)
+    lhs_structure(runs("E9_lhs"), numbers)
     figure_effects(effects)
     figure_overload(elevator)
     figure_decomposition(decomposition)
@@ -414,9 +607,9 @@ def main() -> None:
     numbers["overload_rank_correlation_cells"] = rho
     (ASSETS / "numbers.json").write_text(json.dumps(numbers, indent=1, default=float), "utf-8")
     print(json.dumps({k: numbers[k] for k in (
-        "H_moderate", "H_lean", "positioning", "layout", "passengers", "fleet",
+        "H_moderate", "H_lean", "handoff", "groups", "robot_elevator", "roster_sweep", "alpha", "positioning", "layout", "passengers", "fleet",
         "coverage_slope", "cleaning_range", "lhs", "horizon", "wall_seconds", "srrc",
-        "srrc_r2", "overload_rank_correlation_cells")}, indent=1, default=float))
+        "srrc_r2", "lhs_structure", "overload_rank_correlation_cells")}, indent=1, default=float))
 
 
 if __name__ == "__main__":

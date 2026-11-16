@@ -19,7 +19,7 @@ import yaml
 
 from hospital_sim.config import load_config
 from hospital_sim.routing import HospitalRouter, RouteEstimate
-from hospital_sim.simulation import run_simulation, run_simulation_with_log
+from hospital_sim.simulation import HospitalSimulation, run_simulation, run_simulation_with_log
 
 CODE = Path(__file__).resolve().parents[1]
 ORIGINAL_SRC = CODE.parents[1] / "src" / "hospital_sim"
@@ -240,3 +240,60 @@ def test_day_hour_elevator_log_adds_up():
     assert all(0 <= cell[0] < 24 for cell in cells)  # one measured day in this config
     known = [value for value in result["elevator_hourly_arrival_scv"] if value is not None]
     assert known and all(value >= 0 for value in known)
+
+
+def _node_cars() -> dict:
+    return json.loads((CODE / "data/processed/elevator_node_cars.json").read_text("utf-8"))
+
+
+def test_elevator_groups_match_network_and_recorded_routes():
+    config = load_config(CODE / "configs/hospital_freiburg_calibrated.yaml")
+    params = _parameters()
+    router = HospitalRouter(config["hospital"], params.get("empirical_routes_by_hour"),
+                            params.get("pathway_network"))
+    groups = router.elevator_groups()
+    cars = _node_cars()
+    assert len(groups) == 34
+    assert sum(max(cars.get(n, 1) for n in nodes) for nodes in groups.values()) == 61
+    for (origin, destination), estimate in router.empirical_routes.items():
+        rides = router.elevator_group_rides(origin, destination)
+        assert len(rides) == estimate.elevator_rides
+        assert sum(floors for _, floors in rides) == estimate.elevator_floors
+
+
+def test_group_mode_conserves_requests_and_background_slows_elevators():
+    results = []
+    for share in (0.0, 0.7):
+        config = _config("robot_if_idle", 2)
+        config["hospital"].update(elevator_mode="groups", elevator_node_cars=_node_cars(),
+                                  elevator_background_utilization=share)
+        result = run_simulation(config, _parameters(), seed=SEED)
+        assert result["elevator_route_mismatch"] == 0
+        assert result["completed"] + result["incomplete"] == result["created"]
+        results.append(result)
+    assert results[1]["mean_elevator_wait_minutes"] > results[0]["mean_elevator_wait_minutes"]
+
+
+def test_robot_elevator_defaults_are_neutral_and_overhead_lengthens_robot_trips():
+    base = run_simulation(_config("robot_if_idle", 2), _parameters(), seed=SEED)
+    explicit = _config("robot_if_idle", 2)
+    explicit["hospital"].update(robot_elevator_overhead_minutes=0.0, robot_elevator_priority="fifo")
+    same = run_simulation(explicit, _parameters(), seed=SEED)
+    assert all(same[field] == base[field] for field in CORE_FIELDS)
+    slow = _config("robot_if_idle", 2)
+    slow["hospital"]["robot_elevator_overhead_minutes"] = 1.0
+    fast_sim = HospitalSimulation(_config("robot_if_idle", 2), _parameters(), seed=SEED)
+    slow_sim = HospitalSimulation(slow, _parameters(), seed=SEED)
+    origin, destination = next(
+        pair for pair, est in fast_sim.router.empirical_routes.items() if est.elevator_rides > 0
+    )
+    rides = fast_sim.router.estimate(origin, destination).elevator_rides
+    for robot, extra in ((True, rides * 1.0), (False, 0.0)):
+        gap = (slow_sim._deterministic_travel_minutes(origin, destination, robot=robot)
+               - fast_sim._deterministic_travel_minutes(origin, destination, robot=robot))
+        assert gap == pytest.approx(extra)
+    for priority in ("first", "last"):
+        config = _config("robot_if_idle", 2)
+        config["hospital"]["robot_elevator_priority"] = priority
+        result = run_simulation(config, _parameters(), seed=SEED)
+        assert result["completed"] + result["incomplete"] == result["created"]

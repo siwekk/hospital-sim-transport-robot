@@ -229,6 +229,56 @@ def expand(design: dict[str, Any], block: str, seed_limit: int | None = None
         design["blocks"]["E3_elevator"] = spec
         for job in expand(design, "E3_elevator", seed_limit):
             jobs.append({**job, "block": block})
+    elif block == "R1_handoff":
+        # Handoffs and cleaning by staff outside the transporter pool (optimistic bracket).
+        for name, policy in product(spec["staffing"], spec["policies"]):
+            for rep, seed in seeds(spec["seeds"]):
+                jobs.append(_job(block, {"staffing": name, "handoff": "outside_pool"},
+                                 policy, seed, rep, staffing=roster(design, name),
+                                 robots={"schedule_human_support": False}))
+    elif block == "R2_elevator_groups":
+        # Every elevator group of the network as its own bank with its recorded cars,
+        # plus unobserved background use occupying a share of each group's car time.
+        for name, share, policy in product(
+            spec["staffing"], spec["background_utilization"], spec["policies"]
+        ):
+            for rep, seed in seeds(spec["seeds"]):
+                jobs.append(_job(block, {"staffing": name, "background": share}, policy,
+                                 seed, rep, staffing=roster(design, name),
+                                 hospital={"elevator_mode": "groups",
+                                           "elevator_background_utilization": share}))
+    elif block == "R4_roster_sweep":
+        # All scaled rosters of the calibration, full run length: does the sign of the
+        # robot effect depend on which roster was chosen as the lean operating point?
+        for factor, policy in product(spec["staffing_scale"], spec["policies"]):
+            staffing = scaled_roster(spec["shape"], factor)
+            for rep, seed in seeds(spec["seeds"]):
+                jobs.append(_job(block, {"scale": f"{factor:.2f}"}, policy, seed, rep,
+                                 staffing=staffing))
+    elif block == "R5_alpha":
+        # Elevator inflation parameter of the admission prediction (Eq. 2).
+        for name, alpha, policy in product(spec["staffing"], spec["alpha"], spec["policies"]):
+            for rep, seed in seeds(spec["seeds"]):
+                jobs.append(_job(block, {"staffing": name, "alpha": alpha}, policy, seed, rep,
+                                 staffing=roster(design, name),
+                                 robots={"adaptive_elevator_inflation": alpha}))
+    elif block == "R3_robot_elevator":
+        # Robot use of the pooled bank: extra car time per ride and queue priority.
+        for (name, servers) in [tuple(cell) for cell in spec["cells"]]:
+            hospital = {"elevator_bank_capacity": servers}
+            for rep, seed in seeds(spec["seeds"]):
+                jobs.append(_job(block, {"staffing": name, "servers": servers,
+                                         "variant": "none"}, "H", seed, rep,
+                                 staffing=roster(design, name), hospital=dict(hospital)))
+            for overhead, priority in [tuple(v) for v in spec["variants"]]:
+                variant = f"overhead={overhead}|priority={priority}"
+                for rep, seed in seeds(spec["seeds"]):
+                    jobs.append(_job(block, {"staffing": name, "servers": servers,
+                                             "variant": variant}, "RI", seed, rep,
+                                     staffing=roster(design, name),
+                                     hospital={**hospital,
+                                               "robot_elevator_overhead_minutes": overhead,
+                                               "robot_elevator_priority": priority}))
     else:
         raise ValueError(f"Unknown block {block}")
     return jobs
@@ -306,6 +356,10 @@ def build_config(design: dict[str, Any], base: dict[str, Any], operations: dict[
         over.get("specimen_deadline", baseline["specimen_deadline"])
     )
     config["hospital"].update(deepcopy(over.get("hospital", {})))
+    if config["hospital"].get("elevator_mode") == "groups":
+        config["hospital"]["elevator_node_cars"] = json.loads(
+            (CODE / "data" / "processed" / "elevator_node_cars.json").read_text(encoding="utf-8")
+        )
     config["robots"].update(deepcopy(over.get("robots", {})))
     if "lhs" in over:
         _apply_lhs(config, over["lhs"])

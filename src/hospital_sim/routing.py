@@ -49,6 +49,8 @@ class HospitalRouter:
                 for origin, destination, distance, path_type in pathway_network["edges"]
             )
         self._route_cache: dict[tuple[str, str], RouteEstimate] = {}
+        self._group_ride_cache: dict[tuple[str, str], tuple[tuple[int, int], ...]] = {}
+        self._elevator_group_of: dict[str, int] | None = None
         layout = hospital_config.get("layout") or {}
         self.layout_distance_multiplier = float(layout.get("distance_multiplier", 1.0))
         self.layout_elevator_mode = str(layout.get("elevator_mode", "preserve"))
@@ -87,6 +89,64 @@ class HospitalRouter:
             self._route_cache.clear()
         self._route_cache[key] = estimate
         return estimate
+
+    def elevator_groups(self) -> dict[int, frozenset[str]]:
+        """Elevator groups: connected components of ELEVATOR edges, ids by smallest node."""
+        elevator = nx.Graph()
+        elevator.add_edges_from(
+            (left, right)
+            for left, right, data in self.pathway_graph.edges(data=True)
+            if data["path_type"] == "ELEVATOR"
+        )
+        components = sorted(nx.connected_components(elevator), key=lambda c: min(c))
+        groups = {gid: frozenset(component) for gid, component in enumerate(components)}
+        self._elevator_group_of = {
+            node: gid for gid, component in groups.items() for node in component
+        }
+        return groups
+
+    def elevator_group_rides(
+        self, origin: str, destination: str
+    ) -> tuple[tuple[int, int], ...]:
+        """Elevator rides of the shortest network path as (group, floors)."""
+        key = (origin, destination)
+        cached = self._group_ride_cache.get(key)
+        if cached is not None:
+            return cached
+        if self._elevator_group_of is None:
+            self.elevator_groups()
+        rides: list[tuple[int, int]] = []
+        if (
+            origin != destination
+            and origin in self.pathway_graph
+            and destination in self.pathway_graph
+        ):
+            path = nx.shortest_path(
+                self.pathway_graph, origin, destination, weight="distance_m"
+            )
+            previous_elevator = False
+            for left, right in pairwise(path):
+                edge = self.pathway_graph[left][right]
+                elevator = edge["path_type"] == "ELEVATOR"
+                if elevator:
+                    floors = max(
+                        1,
+                        abs(
+                            self.pathway_graph.nodes[left]["level"]
+                            - self.pathway_graph.nodes[right]["level"]
+                        ),
+                    )
+                    if previous_elevator:
+                        group, total = rides[-1]
+                        rides[-1] = (group, total + floors)
+                    else:
+                        rides.append((self._elevator_group_of[left], floors))
+                previous_elevator = elevator
+        result = tuple(rides)
+        if len(self._group_ride_cache) >= 50_000:
+            self._group_ride_cache.clear()
+        self._group_ride_cache[key] = result
+        return result
 
     def _apply_layout(self, route: RouteEstimate) -> RouteEstimate:
         """Virtual layout applied to every route, observed or graph based.
