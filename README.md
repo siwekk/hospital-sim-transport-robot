@@ -10,7 +10,7 @@ Code for the article *Modelling details that decide whether hospital delivery ro
 A discrete-event model (Python 3.12, SimPy 4.1) replays 33,079 transport requests of the University Medical Center Freiburg on its pathway network. It includes pickup travel, a shared elevator bank (or, as a variant, the 34 recorded elevator groups), passenger traffic, charging, cleaning, and handoffs that occupy the transporters (or, as a bracket, staff outside the transporter pool). The study is a conditional scenario analysis: outcome levels are not estimates for the Freiburg hospital.
 
 - **Code** (this repository): simulator, experiment runner, analysis scripts, tests.
-- **Data** (Zenodo, <https://doi.org/10.5281/zenodo.24286715>): raw per-run results of the experiment blocks, frozen designs with manifests, analysis tables.
+- **Data** (Zenodo, <https://doi.org/10.5281/zenodo.24146262>, concept DOI that resolves to the latest version): raw per-run results of the experiment blocks, frozen designs with manifests, analysis tables.
 - **Input data**: transport requests and pathway network from Hess and Stampa, <https://doi.org/10.5281/zenodo.19085901>. The derived model inputs are in `data/processed/`.
 
 ## Layout
