@@ -1,0 +1,37 @@
+# Artykul 1 (SIMPAT) - bloki dodane 16.12.2026 po odrzuceniu w Autonomous Robots.
+# Post hoc, eksploracyjne. Zamrozony projekt design_art1.yaml oraz pliki suplementu
+# i rewizji pozostaja bez zmian.
+extends: design_art1.yaml
+
+blocks:
+  # Czynnikowy 2x2x2 trzech decyzji modelowych: dojscie do punktu odbioru (jawne / brak),
+  # windy (kolejka do wspolnej puli 4 kabin / samo opoznienie przejazdu bez kolejki),
+  # przekazania (przez transporterow / przez personel spoza puli). H nie ma przekazan,
+  # wiec ma tylko poziom "staffed". Ziarna glowne: komorka (explicit, queue, staffed)
+  # odtwarza E2 (balanced, 25 min), komorka (explicit, queue, outside) odtwarza R1.
+  M1_model_factorial:
+    staffing: [moderate, lean]
+    pickup: [explicit, none]
+    elevator: [queue, delay]
+    handoff: [staffed, outside]
+    policies: [H, ARAD, PX, RI]
+    seeds: main
+
+  # Indeksy Sobola (projekt Saltellego) dla tych samych 9 wejsc i zakresow co E9_lhs.
+  # Macierze A i B z przemieszanego ciagu Sobola (scripts/make_sobol_sample.py, N=512,
+  # 2x9 wymiarow, ziarno 107000). Wiersz j ma ziarno 107000 + j we wszystkich macierzach
+  # (wspolne liczby losowe). H i RI w kazdym punkcie, kara = RI - H na tym samym ziarnie.
+  M2_sobol:
+    sample: sobol_sample_N512.json
+    seed_base: 107000
+    policies: [H, RI]
+    factors:
+      demand_multiplier: [0.75, 1.25]
+      reliability: [0.95, 0.995]
+      coordination_minutes_mean: [1.0, 4.0]
+      congestion_sigma: [0.10, 0.35]
+      elevator_cycle_minutes: [1.2, 4.0]
+      elevator_bank_capacity: {integer: [2, 8]}
+      human_speed_m_per_min: [55, 90]
+      robot_speed_m_per_min: [35, 75]
+      handling_multiplier: [0.75, 1.25]

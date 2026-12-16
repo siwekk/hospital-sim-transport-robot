@@ -279,8 +279,76 @@ def expand(design: dict[str, Any], block: str, seed_limit: int | None = None
                                      hospital={**hospital,
                                                "robot_elevator_overhead_minutes": overhead,
                                                "robot_elevator_priority": priority}))
+    elif block == "M1_model_factorial":
+        # 2x2x2 factorial of the three modelling choices: pickup travel, elevator
+        # contention, handoff arrangement. Human transport has no handoffs, so its
+        # runs exist only for the staffed level. The cell with explicit pickup travel,
+        # elevator queue and staffed handoffs reproduces E2; the outside-pool cell, R1.
+        pickup_levels = {"explicit": True, "none": False}
+        for name, pickup, elevator, handoff, policy in product(
+            spec["staffing"], spec["pickup"], spec["elevator"], spec["handoff"],
+            spec["policies"],
+        ):
+            if policy == "H" and handoff != "staffed":
+                continue
+            aware = pickup_levels[pickup]
+            switch = {"location_aware_assignment": aware, "repositioning_enabled": aware}
+            hospital = {**switch, "explicit_elevator_contention": elevator == "queue"}
+            robots = dict(switch)
+            if handoff == "outside":
+                robots["schedule_human_support"] = False
+            for rep, seed in seeds(spec["seeds"]):
+                jobs.append(_job(block, {"staffing": name, "pickup": pickup,
+                                         "elevator": elevator, "handoff": handoff},
+                                 policy, seed, rep, staffing=roster(design, name),
+                                 hospital=hospital, robots=robots))
+    elif block == "M2_sobol":
+        jobs.extend(_sobol_jobs(design, spec, seed_limit))
     else:
         raise ValueError(f"Unknown block {block}")
+    return jobs
+
+
+def _factor_values(factors: dict[str, Any], unit_row) -> dict[str, Any]:
+    """Map a point of the unit cube to factor values (integer factors by strata)."""
+    values: dict[str, Any] = {}
+    for column, name in enumerate(factors):
+        bounds = factors[name]
+        if isinstance(bounds, dict):  # integer factor
+            low, high = bounds["integer"]
+            values[name] = int(low + min(high - low, int(unit_row[column] * (high - low + 1))))
+        else:
+            low, high = bounds
+            values[name] = float(low + unit_row[column] * (high - low))
+    return values
+
+
+def _sobol_jobs(design: dict[str, Any], spec: dict[str, Any], seed_limit: int | None
+                ) -> list[dict[str, Any]]:
+    """Saltelli design: matrices A, B and A_B^(i) for every factor i.
+
+    All matrices of one row share the seed (common random numbers), so the
+    differences in the estimators are not inflated by replication noise.
+    """
+    factors = spec["factors"]
+    names = list(factors)
+    sample = json.loads((CODE / "configs" / spec["sample"]).read_text(encoding="utf-8"))
+    a_matrix, b_matrix = sample["A"], sample["B"]
+    rows = len(a_matrix) if not seed_limit else min(len(a_matrix), seed_limit)
+    base_seed = int(spec["seed_base"])
+    jobs = []
+    for row in range(rows):
+        seed = base_seed + row
+        variants = [("A", a_matrix[row]), ("B", b_matrix[row])]
+        for column, name in enumerate(names):
+            mixed = list(a_matrix[row])
+            mixed[column] = b_matrix[row][column]
+            variants.append((f"AB_{name}", mixed))
+        for matrix, unit in variants:
+            values = _factor_values(factors, unit)
+            for policy in spec["policies"]:
+                jobs.append(_job("M2_sobol", {"row": row, "matrix": matrix}, policy, seed, 0,
+                                 lhs=values))
     return jobs
 
 
@@ -430,6 +498,11 @@ def manifest(design_path: Path, parameters_path: Path, block: str, jobs: int
 
 def run_block(args: argparse.Namespace, design: dict[str, Any], block: str) -> int:
     jobs = expand(design, block, args.seeds)
+    if args.shard:  # "K/N": every N-th job starting at K, to split a block across hosts
+        index, count = (int(part) for part in args.shard.split("/"))
+        jobs = jobs[index::count]
+    if args.reverse:  # work from the end, so that a second host can meet the first halfway
+        jobs = jobs[::-1]
     if args.limit:
         jobs = jobs[: args.limit]
     if args.dry_run:
@@ -501,6 +574,8 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="only count runs")
     parser.add_argument("--limit", type=int, help="run only the first N jobs (smoke test)")
     parser.add_argument("--seeds", type=int, help="use only the first K seeds per block")
+    parser.add_argument("--shard", help="K/N: run only every N-th job starting at K")
+    parser.add_argument("--reverse", action="store_true", help="run the jobs in reverse order")
     parser.add_argument("--quick", action="store_true",
                         help="1 warm-up + 1 measured day (plumbing check, not results)")
     args = parser.parse_args()
