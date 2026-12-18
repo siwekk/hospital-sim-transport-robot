@@ -19,11 +19,13 @@ A discrete-event model (Python 3.12, SimPy 4.1) replays 33,079 transport request
 src/hospital_sim/   simulator: demand, routing (incl. elevator groups), entities, simulation,
                     queueing approximations
 configs/            hospital and robot configuration; designs design_art1.yaml (frozen),
-                    design_art1_supplement.yaml, design_art1_revision.yaml and
-                    design_art1_simpat.yaml (post hoc blocks); sobol_sample_N512.json
-scripts/            run_design.py (runner), analyze_*.py, validate_model.py, strengthen_offline.py,
+                    design_art1_supplement.yaml, design_art1_revision.yaml,
+                    design_art1_simpat.yaml and design_art1_simpat_r2.yaml (post hoc
+                    blocks); sobol_sample_N512.json
+scripts/            run_design.py (runner), run_factorial_cars.py (block M3), analyze_*.py, validate_model.py, strengthen_offline.py,
                     elevator_groups.py, check_identity.py, reconcile_preprint.py,
-                    make_assets.py and make_assets_simpat.py (figures and tables of the article),
+                    make_assets.py, make_assets_simpat.py and make_assets_review.py (figures
+                    and tables of the article),
                     make_sobol_sample.py, pipeline_*.sh
 tests/              model, routing, dispatch accounting, queueing and change-specific tests
 data/processed/     combined_parameters.json (Freiburg + MIMIC-IV demo task mix),
@@ -48,14 +50,15 @@ The suite has 52 tests. Four compare against material that is not part of this r
 
 ## Reproducing the experiments
 
-The designs define the experimental blocks of the article, 23,513 runs in total, about 100 core-hours. `design_art1.yaml` also holds a 20-run consistency block (`E0_jirs_consistency`) that the article does not report.
+The designs define the experimental blocks of the article, 23,933 runs in total, about 110 core-hours. `design_art1.yaml` also holds a 20-run consistency block (`E0_jirs_consistency`) that the article does not report.
 
 | Design file | Blocks |
 |---|---|
 | `configs/design_art1.yaml` (frozen before any comparison of rules) | E0 run length, E1 roster calibration, E2 main comparison, E3 elevator bank, E4 passenger traffic, E5 pickup travel, E6 fleet and charging, E7 cleaning, E8 layout, E9 global sensitivity, E10 mission log |
-| `configs/design_art1_supplement.yaml` (post hoc) | S1 ideal substitute, S2 idle positioning, S3 elevator bank with hourly logging |
+| `configs/design_art1_supplement.yaml` (post hoc) | S1 extra transporters, S2 idle positioning, S3 elevator bank with hourly logging |
 | `configs/design_art1_revision.yaml` (post hoc) | R1 handoffs outside the transporter pool, R2 recorded elevator groups, R3 robot use of elevators, R4 roster sweep, R5 elevator allowance α |
 | `configs/design_art1_simpat.yaml` (post hoc) | M1 factorial experiment over three modelling choices, M2 Sobol design (sample in `configs/sobol_sample_N512.json`) |
+| `configs/design_art1_simpat_r2.yaml` (post hoc) | M3 cells of M1 with pickup travel and an elevator queue, with three elevator cars |
 
 Each block writes `results/<block>/runs.jsonl` and a manifest with SHA-256 hashes of the design, inputs and code; interrupted runs resume.
 
@@ -65,6 +68,7 @@ python -I scripts/run_design.py --block E2_main --workers 12
 python -I scripts/run_design.py --design configs/design_art1_revision.yaml --block R1_handoff --workers 12
 python -I scripts/run_design.py --design configs/design_art1_simpat.yaml --block M1_model_factorial --workers 12
 python -I scripts/run_design.py --design configs/design_art1_simpat.yaml --block M2_sobol --shard 0/3 --workers 12
+python -I scripts/run_factorial_cars.py --workers 12                                # block M3_factorial_3cars
 ```
 
 `--shard K/N` runs every N-th job starting at K, so that a block can be split across hosts, and `--reverse` runs the jobs in reverse order. `scripts/make_sobol_sample.py` regenerates `configs/sobol_sample_N512.json` (scrambled Sobol sequence, seed 107000).
@@ -86,9 +90,12 @@ python -I scripts/validate_model.py routes
 python -I scripts/elevator_groups.py <Freiburg dataset folder> results/elevator_groups/groups.json
 python -I scripts/make_assets.py          # writes assets/figures, assets/tables, assets/numbers.json
 python -I scripts/make_assets_simpat.py   # factorial, Sobol and common random number tables, assets/numbers_simpat.json
+python -I scripts/make_assets_review.py   # variance shares, load index, further outcomes, three cars, assets/numbers_review.json
 ```
 
 `elevator_groups.py` reads `Network.graphml` and `Orders.csv` of the Freiburg dataset and writes the use of each elevator group by the recorded requests (Section 3.4 of the article). The scripts print their exact arguments with `--help`. Raw results are not tracked in git (`.gitignore`).
+
+`make_assets_simpat.py` also writes first-order Sobol indices from the paired-matrix estimator. They are too imprecise for the robot effect with 512 rows; the article reports the direct estimates of `make_assets_review.py`.
 
 ## Notes on the code
 

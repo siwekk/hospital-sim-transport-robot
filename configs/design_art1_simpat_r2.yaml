@@ -1,0 +1,16 @@
+# Artykul 1 (SIMPAT) - blok dodany 18.12.2026 podczas recenzji wewnetrznej.
+# Post hoc, eksploracyjny. design_art1.yaml i design_art1_simpat.yaml bez zmian.
+extends: design_art1.yaml
+
+blocks:
+  # Komorki "queue" z dojsciem do odbioru z bloku M1_model_factorial powtorzone przy 3 kabinach zamiast 4
+  # (po stronie przeciazenia). Komorki "delay" nie zaleza od liczby kabin, wiec
+  # porownuje sie je z M1 na tych samych ziarnach. Uruchamia scripts/run_factorial_cars.py.
+  M3_factorial_3cars:
+    cars: 3
+    staffing: [moderate, lean]
+    pickup: [explicit]
+    elevator: [queue]
+    handoff: [staffed, outside]
+    policies: [H, ARAD, PX, RI]
+    seeds: main
