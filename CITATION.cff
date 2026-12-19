@@ -13,8 +13,7 @@ authors:
     orcid: "https://orcid.org/0000-0002-2576-7625"
     affiliation: "Poznań University of Technology"
     email: aleksandra.swietlicka@put.poznan.pl
-version: 1.2.1
-date-released: 2026-12-18
+version: 1.2.2
 license: MIT
 keywords:
   - discrete-event simulation
@@ -24,6 +23,18 @@ keywords:
   - sensitivity analysis
   - common random numbers
 references:
+  - type: dataset
+    title: 'Raw simulation results for "Modeling choices can reverse dispatch rankings in hospital delivery robot simulations"'
+    authors:
+      - family-names: Siwek
+        given-names: Krzysztof
+      - family-names: Świetlicka
+        given-names: Aleksandra
+    version: "1.3"
+    year: 2026
+    publisher:
+      name: Zenodo
+    doi: 10.5281/zenodo.25410007
   - type: dataset
     title: "Healthcare Logistics Dataset: GraphML Pathway Network and Transport Requests (University Medical Center Freiburg)"
     authors:

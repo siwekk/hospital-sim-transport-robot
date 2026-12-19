@@ -1,6 +1,6 @@
 [project]
 name = "hospital-sim-transport-robot"
-version = "1.1.0"
+version = "1.2.2"
 description = "Discrete-event model of hospital transport with delivery robots, elevator contention and staffed handoffs"
 requires-python = ">=3.11"
 license = {text = "MIT"}

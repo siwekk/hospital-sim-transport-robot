@@ -1,0 +1,20 @@
+# Artykul 1 (SIMPAT) - blok dodany 18.12.2026 po ocenie skroconej wersji.
+# Post hoc, eksploracyjny. Wczesniejsze projekty bez zmian.
+extends: design_art1.yaml
+
+blocks:
+  # Komorki "delay" z dojsciem do odbioru z bloku M1_model_factorial, ale stale opoznienie
+  # windy zawiera tez srednie czekanie. Czekanie na przejazd trasa z winda (nie na kazda
+  # winde, bo tak liczy model z kolejka) to laczne czekanie / liczba przejazdow dla H w modelu
+  # z kolejka, 30 ziaren: M1 dla 4 kabin, M3 dla 3 kabin. Oszacowania regul nie zawieraja
+  # czekania, tak jak w modelu z kolejka. Uruchamia scripts/run_delay_wait.py.
+  M4_delay_wait:
+    wait_minutes:
+      4: {moderate: 0.9273, lean: 0.5352}
+      3: {moderate: 6.3870, lean: 2.4990}
+    staffing: [moderate, lean]
+    pickup: [explicit]
+    elevator: [delay]
+    handoff: [staffed, outside]
+    policies: [H, ARAD, PX, RI]
+    seeds: main
